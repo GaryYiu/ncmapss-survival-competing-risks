@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 from lifelines import CoxPHFitter
 from lifelines.utils import concordance_index
+from lifelines.statistics import proportional_hazard_test
 from sklearn.decomposition import PCA
 from sklearn.preprocessing import StandardScaler
 
@@ -91,12 +92,17 @@ def run(L=50, window=10, n_pc=2, n_boot=300):
     covs = ["Fc"] + [f"PC{i + 1}" for i in range(n_pc)]
     print(f"landmark L={L}, window={window}: {len(df)} engines, "
           f"PCA explained variance = {np.round(pca.explained_variance_ratio_, 3)}")
+    
+    rows, afts = [], {}
 
     for mode, k in CAUSE.items():
         # Cause-specific dataset; baseline model with Fc only and full model with Fc + PCs.
         d = cs_dataset(df, k, covs)
         base = fit_cox(d, ["Fc"])
         full = fit_cox(d, covs)
+        # Proportional-hazards check (Schoenfeld residuals), bootstrap intervals, apparent C-index.
+        ph = proportional_hazard_test(full, d, time_transform="rank").summary["p"]
+        ci, opt, n_ok, n_fail = bootstrap_cox(df, k, covs, n_boot)
         c_app = cindex(full, d)
         print(f"\n== cause {mode}: {int(d.event.sum())} events / {len(d)} at risk ==")
         # One results row per covariate: hazard ratio, bootstrap interval, p-value, PH-test p.
