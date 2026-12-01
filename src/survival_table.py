@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, os.path.dirname(__file__))
-from load import DATA_DIR, require_data_dir  # noqa: E402
+from load import DATA_DIR  # noqa: E402
 
 # Failure mode of each file, only these two form a valid competing-risks pair.
 MODES = {
@@ -47,7 +47,7 @@ def read_block(f, split, start, stop, groups=("A", "W", "X_s")):
         for i, c in enumerate(_cols(f, g)):
             data[c] = arr[:, i]
     df = pd.DataFrame(data)
-    # odentifiers and flags are stored as floats in the file; make them integers.
+    # odentifiers and flags are stored as floats in the file and convert to integers.
     for c in ("unit", "cycle", "Fc", "hs"):
         if c in df:
             df[c] = df[c].astype(int)
@@ -79,14 +79,13 @@ def fit_normaliser(paths, step=20):
 
 
 def residualise(df, beta, w_cols, s_cols):
-    # residual = observed sensor minus the value predicted from flight conditions.
+    # residual = observed sensor minus the value predicted from flight conditions
     X = np.c_[df[w_cols].to_numpy(), np.ones(len(df))]
     res = df[s_cols].to_numpy() - X @ beta
     return pd.DataFrame(res, columns=[f"{c}_res" for c in s_cols], index=df.index)
 
 
 def build(paths, out_dir=OUT_DIR):
-    require_data_dir()
     # fit the shared normaliser first, so every engine is residualised the same way.
     beta, w_cols, s_cols, n_fit = fit_normaliser(paths)
     print(f"normaliser fit on {n_fit:,} healthy rows (subsampled)")
@@ -99,22 +98,22 @@ def build(paths, out_dir=OUT_DIR):
         with h5py.File(p, "r") as f:
             for split in SPLITS:
                 for unit, (start, stop) in unit_ranges(f, split).items():
-                    # read this engine's rows, its health parameters (diagnostic only), and residualise.
+                    # read this engine's rows, its health parameters and residualise.
                     df = read_block(f, split, start, stop)
-                    theta = f[f"T_{split}"][start:stop]  # diagnostic ONLY, never a predictor
+                    theta = f[f"T_{split}"][start:stop]  # diagnostic only
                     res = residualise(df, beta, w_cols, s_cols)
 
-                    # average residuals and flight conditions per cycle: one flight becomes one row.
+                    # average residuals and flight conditions per cycle, one flight becomes one row
                     per_cycle = pd.concat([df[["cycle", "Fc", "hs"] + w_cols], res], axis=1)
                     g = per_cycle.groupby("cycle")
                     ct = g.mean(numeric_only=True)
-                    ct["hs"] = g["hs"].min()  # constant within a cycle; min is safe
+                    ct["hs"] = g["hs"].min()  # constant within a cycle
                     ct["n_rows"] = g.size()
                     ct.insert(0, "unit", unit)
                     ct.insert(0, "dataset", ds)
                     cycles.append(ct.reset_index())
 
-                    # engine-level labels: lifetime, censoring by the 100-cycle cap, mode, fault onset.
+                    # engine-level labels: lifetime, censoring by the 100-cycle cap, mode
                     life = int(df["cycle"].max())
                     fc_vals = df["Fc"].unique()
                     assert len(fc_vals) == 1, f"{ds} u{unit}: Fc varies within engine"
@@ -130,7 +129,7 @@ def build(paths, out_dir=OUT_DIR):
                     print(f"  {ds} u{unit:2d} {split:4s} life={life:3d} event={int(life < CENSOR_AT)} "
                           f"mode={mode} t_s={engines[-1]['t_s']}")
 
-    # Write the two tables and the normaliser coefficients (reused by the app)
+    # output the two tables and the normaliser coefficients
     eng = pd.DataFrame(engines)
     cyc = pd.concat(cycles, ignore_index=True)
     os.makedirs(out_dir, exist_ok=True)
@@ -164,7 +163,7 @@ if __name__ == "__main__":
 
     # normalisation check, the per-cycle residual should no longer track altitude
     raw_corr = np.corrcoef(cyc["alt"], cyc["T24_res"])[0, 1]
-    print(f"\ncorr(alt, T24_res) per cycle = {raw_corr:+.3f}  (want ~0)")
-    assert abs(raw_corr) < 0.3, raw_corr
+    print(f"\ncorr(alt, T24_res) per cycle = {raw_corr:+.3f}")
+    assert abs(raw_corr) < 0.3, raw_corr #checking
     print(eng.to_string(index=False))
-    print("\nOK: engines", eng.shape, "cycles", cyc.shape)
+    print("\ndata shape: engines", eng.shape, "cycles", cyc.shape)
